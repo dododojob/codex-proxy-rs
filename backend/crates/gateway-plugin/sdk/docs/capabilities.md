@@ -680,27 +680,27 @@ middleware 的 `next` 最多调用一次，重试与额外模型执行通过独�
 {"decision":"delegate_filtered","exclude_account_ids":["acct_example"]}
 ```
 
-`observer` 固定绑定 `observation/observe`。v2 使用 `methods::OBSERVE` 接收 `Event`，v3 使用 `methods::OBSERVE_V3` 接收 `EventV3`。
-`event` 可选 `request_completed`、`websocket_response`，v3 另支持 `attempt_failed`。每种事件至多一条绑定，可分别配置请求范围，且同一实例的观察绑定使用相同 `order`。
+`observer` 固定绑定 `observation/observe`，通过 `methods::OBSERVE` 接收 `call::observation::Event`。
+`event` 可选 `request_completed`、`websocket_response` 或 `attempt_failed`。每种事件至多一条绑定，可分别配置请求范围，且同一实例的观察绑定使用相同 `order`。
+只有显式绑定 `attempt_failed` 才会投递该事件；使用新版 SDK 重新构建插件时，穷举匹配 `Event` 的处理器须处理新增变体。
 事件选择只决定是否投递，不裁剪字段
 
-- `EventV3::RequestCompleted` 包含一次最终请求事实，`terminal` 与 `usage` 始终存在；用量、费用与耗时的缺失值表示宿主没有该事实，不等于零
-- `EventV3::WebSocketResponse` 观察实际上游 WS 事件，原始帧放在 `TypedCall.payload`，元数据放在 `request`；序号在请求内单调递增，有界队列丢弃可能产生间隔
-
-- `EventV3::AttemptFailed` 在协调器收到 Provider 的准备错误或流错误时派发，包括之后重试成功的请求。可用 `request_id` 与完成事件关联，使用 `event_id` 去重。准备失败可能复用尝试序号，尚未取得账号事实时 `account_id` 为 `null`。事件提供 `client_key_id`、Provider 错误分类，以及已记录的上游状态码、原始上游错误码和请求 ID。二进制载荷为空
+- `Event::RequestCompleted` 包含一次最终请求事实，`terminal` 与 `usage` 始终存在；用量、费用与耗时的缺失值表示宿主没有该事实，不等于零
+- `Event::WebSocketResponse` 观察实际上游 WS 事件，原始帧放在 `TypedCall.payload`，元数据放在 `request`；序号在请求内单调递增，有界队列丢弃可能产生间隔
+- `Event::AttemptFailed` 在协调器收到 Provider 的准备错误或流错误时派发，包括之后重试成功的请求。可用 `request_id` 与完成事件关联，使用 `event_id` 去重。准备失败可能复用尝试序号，尚未取得账号事实时 `account_id` 为 `null`。事件提供 `client_key_id`、Provider 错误分类，以及已记录的上游状态码、原始上游错误码和请求 ID。二进制载荷为空
 
 各事件共用 `observer.observe` 方法及同一处理器。观察计划在请求开始时冻结，完成事件最多派发一次，WebSocket 事件按请求保序。
 尝试失败以有界并发旁路投递，可能丢弃且与完成事件无先后保证。它覆盖宿主看到的 Provider 尝试，Provider 内部自行恢复的传输失败及宿主准入拒绝不产生该事件。
 观察超时、过载或插件失败不改变业务响应，返回值不用于修改帧或重新计价。需要改写响应时使用洋葱中间件
 
 ```rust,ignore
-use gateway_plugin_sdk::call::observation::EventV3;
+use gateway_plugin_sdk::call::observation::Event;
 let plugin = PluginBuilder::from_json(include_bytes!("../plugin.json"))?
-    .on(methods::OBSERVE_V3, |call| async move {
+    .on(methods::OBSERVE, |call| async move {
         match call.request {
-            EventV3::RequestCompleted(request) => record_completion(&request),
-            EventV3::AttemptFailed(attempt) => record_attempt_failure(&attempt),
-            EventV3::WebSocketResponse(response) => record_frame(&response, &call.payload),
+            Event::RequestCompleted(request) => record_completion(&request),
+            Event::AttemptFailed(attempt) => record_attempt_failure(&attempt),
+            Event::WebSocketResponse(response) => record_frame(&response, &call.payload),
         }
         Ok(TypedReply::new(Empty {}))
     })?

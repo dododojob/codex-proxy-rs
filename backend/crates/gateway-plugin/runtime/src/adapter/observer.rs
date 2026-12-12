@@ -22,7 +22,7 @@ use gateway_core::{
 use gateway_plugin_sdk::{
     Capability, Manifest, SendState, Stage,
     call::observation::{
-        AttemptFailed, EventKind, EventV3, RequestCompleted, RequestCost, RequestCostSource,
+        AttemptFailed, Event, EventKind, RequestCompleted, RequestCost, RequestCostSource,
         RequestCostStatus, RequestFailure, RequestMoney, RequestOutcome, RequestTerminal,
         RequestTimings, RequestUsage, WebSocketResponse,
     },
@@ -69,7 +69,7 @@ impl ObserverEntry {
 
     async fn observe(
         &self,
-        event: EventV3,
+        event: Event,
         payload: Vec<u8>,
         extensions: gateway_core::engine::extensions::ExtensionCallScope,
     ) {
@@ -116,8 +116,8 @@ fn compile_bindings(
     let mut websocket = None;
     let mut order = None;
     for binding in bindings {
-        let contribution = crate::contribution::resolve(manifest, binding)?;
-        if contribution.capability != Capability::Observer {
+        let capability = crate::contribution::resolve(manifest, binding)?.capability;
+        if capability != Capability::Observer {
             continue;
         }
         let stage: Stage = serde_json::from_value(serde_json::Value::String(binding.stage.clone()))
@@ -134,10 +134,7 @@ fn compile_bindings(
         });
         let target = match event {
             Some(EventKind::RequestCompleted) => &mut completed,
-            Some(EventKind::AttemptFailed) if contribution.declaration.version >= 3 => &mut failed,
-            Some(EventKind::AttemptFailed) => {
-                return Err(AdminError::invalid("尝试失败事件需要 observer v3"));
-            }
+            Some(EventKind::AttemptFailed) => &mut failed,
             Some(EventKind::WebSocketResponse) => &mut websocket,
             None => return Err(AdminError::invalid("观察绑定必须选择有效事件类型")),
         };
@@ -268,7 +265,7 @@ impl RequestObserverPlan for PluginObserverPlan {
         handle.spawn(async move {
             let _generation = generation;
             let _slot = slot;
-            let event = EventV3::AttemptFailed(Box::new(wire_attempt_failure(&observation)));
+            let event = Event::AttemptFailed(Box::new(wire_attempt_failure(&observation)));
             for entry in entries
                 .iter()
                 .filter(|entry| entry.matches_failure(&observation))
@@ -404,7 +401,7 @@ impl RequestObserverPlan for PluginObserverPlan {
                 }
                 entry
                     .observe(
-                        EventV3::RequestCompleted(Box::new(wire_observation(&observation))),
+                        Event::RequestCompleted(Box::new(wire_observation(&observation))),
                         Vec::new(),
                         observation.extension_scope().clone(),
                     )
@@ -480,7 +477,7 @@ async fn dispatch_websocket_queue(
             };
             entry
                 .observe(
-                    EventV3::WebSocketResponse(Box::new(request)),
+                    Event::WebSocketResponse(Box::new(request)),
                     queued.payload.to_vec(),
                     queued.observation.extension_scope().clone(),
                 )

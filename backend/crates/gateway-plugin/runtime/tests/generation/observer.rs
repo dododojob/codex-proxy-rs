@@ -88,23 +88,13 @@ async fn setup_instances(
 
     rpc_limits: RpcLimits,
 ) -> (tempfile::TempDir, Arc<Store>, PluginRuntime) {
-    setup_instances_with_version(instances, rpc_limits, 2).await
-}
-
-async fn setup_instances_with_version(
-    instances: Vec<InstanceFixture>,
-    rpc_limits: RpcLimits,
-    version: u32,
-) -> (tempfile::TempDir, Arc<Store>, PluginRuntime) {
     let cache = tempfile::tempdir().unwrap();
-    let (capability, mut contribution) = crate::support::contribution(
+    let contributes = Contributions::from([crate::support::contribution(
         Capability::Observer,
         vec![Stage::Observation],
         vec![],
         vec![],
-    );
-    contribution.version = version;
-    let contributes = Contributions::from([(capability, contribution)]);
+    )]);
     let artifact = PackageInspector::new(PackageLimits::default(), "1.0.0".parse().unwrap())
         .inspect(
             crate::support::package_with_contributions(crate::support::worker(), contributes),
@@ -674,7 +664,6 @@ async fn invalid_observer_stage_policy_and_mixed_order_are_rejected_before_publi
     let mut unknown_event = binding(EventKind::RequestCompleted, 1);
     unknown_event.event = Some("unknown".into());
     for bindings in [
-        vec![binding(EventKind::AttemptFailed, 1)],
         vec![missing_event],
         vec![unknown_event],
         vec![
@@ -1087,15 +1076,21 @@ async fn one_observer_matches_completed_and_websocket_scopes_independently() {
 async fn attempt_failure_observation_delivers_scoped_identities_and_upstream_code() {
     let markers = tempfile::tempdir().unwrap();
     let marker = markers.path().join("attempt.jsonl");
-    let failed_binding = binding(EventKind::AttemptFailed, 0);
-    let (cache, _store, runtime) = setup_instances_with_version(
-        vec![InstanceFixture {
-            id: "observer".into(),
-            configuration: serde_json::json!({ "observation_marker": marker }),
-            bindings: vec![failed_binding],
-        }],
+    let completion_marker = markers.path().join("completion.jsonl");
+    let (cache, _store, runtime) = setup(
+        vec![
+            (
+                "failure_observer",
+                serde_json::json!({ "observation_marker": marker }),
+                vec![binding(EventKind::AttemptFailed, 0)],
+            ),
+            (
+                "completion_observer",
+                serde_json::json!({ "observation_marker": completion_marker }),
+                vec![binding(EventKind::RequestCompleted, 0)],
+            ),
+        ],
         RpcLimits::default(),
-        3,
     )
     .await;
     let revision = ConfigRevision::new(1).unwrap();
@@ -1148,6 +1143,7 @@ async fn attempt_failure_observation_delivers_scoped_identities_and_upstream_cod
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(wait_for_lines(&marker, 1).await.len(), 1);
+    assert!(!completion_marker.exists());
     drop(plan);
     drop(generation);
     super::wait_until_empty(cache.path()).await;

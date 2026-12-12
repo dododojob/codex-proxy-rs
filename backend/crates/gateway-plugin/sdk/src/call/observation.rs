@@ -24,36 +24,12 @@ pub enum EventKind {
 )]
 pub enum Event {
     RequestCompleted(Box<RequestCompleted>),
-    #[serde(rename = "websocket_response")]
-    WebSocketResponse(Box<WebSocketResponse>),
-}
-
-impl Event {
-    #[must_use]
-    pub fn request_id(&self) -> &str {
-        match self {
-            Self::RequestCompleted(event) => &event.request_id,
-            Self::WebSocketResponse(event) => &event.request_id,
-        }
-    }
-}
-
-/// v3 保留 v2 的线格式，并增加独立的尝试失败通知
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "event",
-    content = "data",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum EventV3 {
-    RequestCompleted(Box<RequestCompleted>),
     AttemptFailed(Box<AttemptFailed>),
     #[serde(rename = "websocket_response")]
     WebSocketResponse(Box<WebSocketResponse>),
 }
 
-impl EventV3 {
+impl Event {
     #[must_use]
     pub fn request_id(&self) -> &str {
         match self {
